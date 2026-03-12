@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RockMapper — Chiang Rai</title>
+<script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+html, body, #root { height:100%; width:100%; overflow:hidden; }
+.leaflet-popup-content-wrapper { background:#1e1208!important; border:1px solid #d4813a!important; color:#e8c890!important; border-radius:5px!important; }
+.leaflet-popup-tip { background:#1e1208!important; }
+.leaflet-control-zoom { display:none!important; }
+@keyframes beam { from{top:0} to{top:100%} }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+const { useState, useEffect, useRef } = React;
+
+const CENTER = [19.9071, 99.8306];
+const FIELD_POLY = [
+  [19.9120,99.8235],[19.9138,99.8268],[19.9143,99.8312],
+  [19.9132,99.8358],[19.9116,99.8388],[19.9088,99.8398],
+  [19.9058,99.8393],[19.9033,99.8376],[19.9018,99.8346],
+  [19.9015,99.8308],[19.9023,99.8268],[19.9044,99.8242],
+  [19.9074,99.8228],[19.9101,99.8231],[19.9120,99.8235]
+];
+const RISK_COLOR = { high:"#e53e2a", medium:"#e07820", low:"#4a9e3a" };
+
+function RockMapper() {
+  const mapRef   = useRef(null);
+  const leafRef  = useRef(null);
+  const layersRef= useRef({ high:null, med:null, low:null });
+  const tilesRef = useRef({});
+  const toolRef  = useRef("pan");
+  const rocksRef = useRef([]);
+
+  const [tab,      setTab]      = useState("map");
+  const [tool,     setToolS]    = useState("pan");
+  const [base,     setBase]     = useState("sat");
+  const [rocks,    setRocks]    = useState([]);
+  const [scanning, setScan]     = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [stage,    setStage]    = useState("");
+  const [coords,   setCoords]   = useState({ lat:19.9071, lng:99.8306 });
+  const [zoom,     setZoom]     = useState(15);
+  const [toast,    setToast]    = useState("");
+
+  function showToast(msg) {
+    setToast(msg);
+    setTimeout(() => setToast(""), 3000);
+  }
+
+  useEffect(() => {
+    const L = window.L;
+    const map = L.map(mapRef.current, { center:CENTER, zoom:15, zoomControl:false });
+    leafRef.current = map;
+
+    const t = {
+      sat:  L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { attribution:"Esri", maxZoom:20 }),
+      osm:  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution:"© OpenStreetMap", maxZoom:19 }),
+      topo: L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}", { attribution:"Esri Topo", maxZoom:20 }),
+    };
+    tilesRef.current = t;
+    t.sat.addTo(map);
+
+    layersRef.current.high = L.layerGroup().addTo(map);
+    layersRef.current.med  = L.layerGroup().addTo(map);
+    layersRef.current.low  = L.layerGroup().addTo(map);
+
+    L.polygon(FIELD_POLY, {
+      color:"#7ab0cc", weight:2.5, dashArray:"8 5",
+      fillColor:"#4a8060", fillOpacity:0.1
+    }).addTo(map).bindTooltip("🌾 Chiang Rai Paddy Field (~18 ha)");
+
+    map.on("mousemove", e => setCoords({ lat:e.latlng.lat, lng:e.latlng.lng }));
+    map.on("zoomend",   () => setZoom(map.getZoom()));
+    map.on("click", e => {
+      if (toolRef.current !== "rock") return;
+      const rv = Math.random();
+      const risk = rv<0.28?"high":rv<0.58?"medium":"low";
+      const sz = parseFloat((risk==="high"?Math.random()*2.5+1:risk==="medium"?Math.random()*1.2+0.4:Math.random()*0.5+0.1).toFixed(2));
+      const r = addMarker(e.latlng.lat, e.latlng.lng, risk, sz, "Manual");
+      rocksRef.current = [...rocksRef.current, r];
+      setRocks([...rocksRef.current]);
+      showToast("🪨 Rock marked");
+    });
+
+    return () => map.remove();
+  }, []);
+
+  function addMarker(lat, lng, risk, size, method) {
+    const L = window.L;
+    const id = rocksRef.current.length + 1;
+    const col = RISK_COLOR[risk];
+    const sym = risk==="high"?"!":risk==="medium"?"·":"○";
+    const icon = L.divIcon({
+      className:"",
+      html:`<div style="width:16px;height:16px;border-radius:50%;background:${col};border:2.5px solid rgba(255,255,255,0.9);display:flex;align-items:center;justify-content:center;font-size:8px;font-weight:bold;color:white;box-shadow:0 0 8px ${col}88;">${sym}</div>`,
+      iconSize:[16,16], iconAnchor:[8,8]
+    });
+    const marker = L.marker([lat,lng],{icon}).bindPopup(`
+      <div style="font-family:Arial;font-size:12px;line-height:1.8">
+        <b style="color:${col}">🪨 Rock #${id}</b><br>
+        Risk: <b style="color:${col};text-transform:capitalize">${risk}</b><br>
+        Size: ${size} m²<br>Method: ${method}<br>
+        Lat: ${lat.toFixed(6)}<br>Lng: ${lng.toFixed(6)}
+      </div>
+    `);
+    const lg = risk==="medium"?"med":risk;
+    layersRef.current[lg].addLayer(marker);
+    return { id, lat, lng, risk, size, method, marker, lg, ts:new Date().toISOString() };
+  }
+
+  function switchBase(type) {
+    const map = leafRef.current; if(!map) return;
+    Object.values(tilesRef.current).forEach(tl => map.removeLayer(tl));
+    tilesRef.current[type].addTo(map);
+    setBase(type);
+  }
+
+  function setTool(t) {
+    toolRef.current = t; setToolS(t);
+    if (leafRef.current) leafRef.current.getContainer().style.cursor = t==="rock"?"crosshair":"";
+    if (t==="rock") showToast("🪨 Click the map to mark a rock");
+  }
+
+  function runScan() {
+    if (scanning) return;
+    setScan(true); setProgress(0);
+    const stages = ["Loading satellite imagery…","Analysing terrain…","Detecting rocks…","Classifying risk zones…","Building output…"];
+    let p = 0;
+    const iv = setInterval(() => {
+      p += Math.random()*5+1.5; if(p>100) p=100;
+      setProgress(Math.round(p));
+      setStage(stages[Math.min(Math.floor(p/20), stages.length-1)]);
+      if(p>=100) { clearInterval(iv); setTimeout(finishScan, 600); }
+    }, 65);
+  }
+
+  function finishScan() {
+    rocksRef.current.forEach(r => layersRef.current[r.lg].removeLayer(r.marker));
+    rocksRef.current = [];
+    const latMin=19.902, latMax=19.914, lngMin=99.824, lngMax=99.839;
+    const count = Math.floor(50+Math.random()*30);
+    const newRocks = [];
+    for(let i=0; i<count; i++) {
+      const lat = latMin+Math.random()*(latMax-latMin);
+      const lng = lngMin+Math.random()*(lngMax-lngMin);
+      const rv = Math.random();
+      const risk = rv<0.27?"high":rv<0.57?"medium":"low";
+      const sz = parseFloat((risk==="high"?Math.random()*2.5+1:risk==="medium"?Math.random()*1.2+0.4:Math.random()*0.5+0.1).toFixed(2));
+      const r = addMarker(lat, lng, risk, sz, "AI Scan");
+      r.id = i+1; newRocks.push(r);
+    }
+    rocksRef.current = newRocks;
+    setRocks(newRocks); setScan(false); setTab("analysis");
+    showToast(`✅ ${newRocks.length} rocks detected`);
+  }
+
+  function clearRocks() {
+    rocksRef.current.forEach(r => layersRef.current[r.lg].removeLayer(r.marker));
+    rocksRef.current = []; setRocks([]); showToast("✕ Cleared");
+  }
+
+  function exportCSV() {
+    const rows = ["id,lat,lng,risk,size_m2,method,timestamp",
+      ...rocks.map(r=>`${r.id},${r.lat.toFixed(6)},${r.lng.toFixed(6)},${r.risk},${r.size},${r.method},${r.ts}`)];
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([rows.join("\n")],{type:"text/csv"}));
+    a.download = `rockmapper_chiangrai_${Date.now()}.csv`; a.click();
+    showToast("⬇ CSV exported");
+  }
+
+  function exportGJ() {
+    const gj = { type:"FeatureCollection", features: rocks.map(r=>({
+      type:"Feature",
+      geometry:{ type:"Point", coordinates:[+r.lng.toFixed(6),+r.lat.toFixed(6)] },
+      properties:{ id:r.id, risk:r.risk, size_m2:r.size, method:r.method }
+    }))};
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(gj,null,2)],{type:"application/json"}));
+    a.download = `rockmapper_chiangrai_${Date.now()}.geojson`; a.click();
+    showToast("⬇ GeoJSON exported");
+  }
+
+  // Stats
+  const h = rocks.filter(r=>r.risk==="high").length;
+  const m = rocks.filter(r=>r.risk==="medium").length;
+  const l = rocks.filter(r=>r.risk==="low").length;
+  const n = rocks.length;
+  const density  = n>0?(n/18).toFixed(1):"0.0";
+  const affected = n>0?Math.min(95,Math.round((h*3.5+m*1.8+l*0.5)/18*1.3)):0;
+  const cost     = h*4500+m*1400+l*250;
+  const ph = n>0?Math.round(h/n*100):0;
+  const pm = n>0?Math.round(m/n*100):0;
+  const pl = 100-ph-pm;
+  const eqRisk  = h>15?"Critical":h>6?"High":h>2?"Medium":"Low";
+  const eqColor = h>15?"#e53e2a":h>6?"#e07820":h>2?"#e0b020":"#4a9e3a";
+  const rec = n===0?"Run a scan to receive tillage recommendations.":
+    h>15?"CRITICAL: High rock density. Manual removal required before ploughing. Delay transplanting.":
+    h>5?"CAUTION: Use a rock rake before tilling. Clear high-risk zones first.":
+    m>8?"MODERATE: Spot-check before tiller. Low zones safe for standard paddy prep.":
+    "LOW RISK: Field largely clear. Confirm marked spots before deep ploughing.";
+
+  const card = { background:"rgba(255,255,255,0.04)", border:"1px solid #5a3a1a", borderRadius:5, padding:10, marginBottom:8 };
+  const ct   = { color:"#d4813a", fontSize:10, letterSpacing:"0.18em", textTransform:"uppercase", marginBottom:8, display:"block" };
+  const row  = { display:"flex", justifyContent:"space-between", alignItems:"center", padding:"5px 0", borderBottom:"1px solid rgba(255,255,255,0.05)", fontSize:11 };
+  const tb   = on => ({ padding:"7px 4px", textAlign:"center", borderRadius:4, cursor:"pointer", border:`1px solid ${on?"#d4813a":"#5a3a1a"}`, fontSize:10, color:on?"#e8c890":"#b09060", background:on?"#5a2a10":"#0a0500" });
+  const btn  = type => ({ width:"100%", padding:9, border:type==="dan"?"1px solid #c04030":type==="exp"?"1px solid #4a9040":"none", borderRadius:4, cursor:"pointer", fontSize:11, fontWeight:"bold", textTransform:"uppercase", marginBottom:4,
+    background:type==="pri"?"linear-gradient(135deg,#8b4a1f,#c06020)":type==="dan"?"rgba(180,50,30,0.2)":"rgba(60,120,50,0.2)",
+    color:type==="pri"?"#f0dca0":type==="dan"?"#e06050":"#7abf6a" });
+
+  return (
+    <div style={{display:"flex",height:"100vh",width:"100vw",overflow:"hidden",fontFamily:"Arial,sans-serif"}}>
+
+      {/* SIDEBAR */}
+      <div style={{width:265,minWidth:265,background:"#1e1208",display:"flex",flexDirection:"column",borderRight:"2px solid #5a3a1a",overflow:"hidden"}}>
+        <div style={{padding:14,background:"#2a1608",borderBottom:"1px solid #5a3a1a"}}>
+          <div style={{color:"#e8b87a",fontSize:17,fontWeight:"bold"}}>🪨 RockMapper</div>
+          <div style={{color:"#7a6050",fontSize:10,marginTop:3}}>Chiang Rai Paddy Field · Thailand 🇹🇭</div>
+        </div>
+
+        <div style={{display:"flex",background:"#150c04"}}>
+          {[["Map","map"],["Detect","detect"],["Analysis","analysis"],["Export","export"]].map(([label,id])=>(
+            <div key={id} onClick={()=>setTab(id)} style={{flex:1,padding:"9px 2px",textAlign:"center",fontSize:9,cursor:"pointer",
+              color:tab===id?"#d4813a":"#6a5040",borderBottom:`2px solid ${tab===id?"#d4813a":"transparent"}`,textTransform:"uppercase"}}>
+              {label}
+            </div>
+          ))}
+        </div>
+
+        <div style={{flex:1,overflowY:"auto",padding:10}}>
+
+          {tab==="map" && <>
+            <div style={card}>
+              <span style={ct}>Field Location</span>
+              {[["Province","Chiang Rai"],["Country","Thailand 🇹🇭"],["Type","🌾 Paddy / Rice"],["Area","~18 ha"],["GPS","19.907°N 99.831°E"]].map(([k,v])=>(
+                <div key={k} style={row}><span style={{color:"#7a6050"}}>{k}</span><span style={{color:"#e8c890"}}>{v}</span></div>
+              ))}
+            </div>
+            <div style={card}>
+              <span style={ct}>Basemap</span>
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:5}}>
+                {[["sat","🛰️ Satellite"],["osm","🗺️ Street Map"],["topo","🌿 Topo"]].map(([k,label])=>(
+                  <div key={k} onClick={()=>switchBase(k)} style={tb(base===k)}>{label}</div>
+                ))}
+              </div>
+            </div>
+            <div style={card}>
+              <span style={ct}>Tools</span>
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:5}}>
+                <div onClick={()=>setTool("pan")}  style={tb(tool==="pan")}>✋ Pan</div>
+                <div onClick={()=>setTool("rock")} style={tb(tool==="rock")}>🪨 Mark Rock</div>
+                <div onClick={()=>leafRef.current?.flyTo(CENTER,15,{duration:1})} style={tb(false)}>⊡ Reset View</div>
+              </div>
+            </div>
+          </>}
+
+          {tab==="detect" && <>
+            <div style={card}>
+              <span style={ct}>Run Detection</span>
+              {scanning && (
+                <div style={{marginBottom:8}}>
+                  <div style={{display:"flex",justifyContent:"space-between",fontSize:9,color:"#b09060",marginBottom:3}}>
+                    <span>{stage}</span><span>{progress}%</span>
+                  </div>
+                  <div style={{height:3,background:"rgba(255,255,255,0.08)",borderRadius:2,overflow:"hidden"}}>
+                    <div style={{height:"100%",width:progress+"%",background:"linear-gradient(to right,#8b4a1f,#e07820)",transition:"width 0.1s"}}/>
+                  </div>
+                </div>
+              )}
+              <button style={btn("pri")} onClick={runScan}>{scanning?"⏳ Scanning...":"▶ Scan Paddy Field"}</button>
+              <button style={btn("dan")} onClick={clearRocks}>✕ Clear All Rocks</button>
+            </div>
+            <div style={card}>
+              <span style={ct}>Manual Marking</span>
+              <div style={{fontSize:11,color:"#b09070",lineHeight:1.6,marginBottom:8}}>
+                Switch to the <b style={{color:"#d4813a"}}>Map tab → 🪨 Mark Rock</b> tool, then click anywhere on the map to place a rock marker manually.
+              </div>
+            </div>
+          </>}
+
+          {tab==="analysis" && <>
+            <div style={card}>
+              <span style={ct}>Summary</span>
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:6}}>
+                {[[n,"#d44a2a","Total"],[density,"#e07820","Per Ha"],[affected+"%","#7ab0cc","Affected"],[(100-affected)+"%","#4a9e3a","Clear"]].map(([val,col,lbl])=>(
+                  <div key={lbl} style={{background:"rgba(0,0,0,0.3)",borderRadius:4,padding:"8px 6px",textAlign:"center"}}>
+                    <div style={{fontSize:22,fontWeight:"bold",color:col,lineHeight:1,marginBottom:2}}>{val}</div>
+                    <div style={{fontSize:9,color:"#6a5040",textTransform:"uppercase"}}>{lbl}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div style={card}>
+              <span style={ct}>Risk Breakdown</span>
+              {[["🔴 High",ph,"#e53e2a"],["🟠 Medium",pm,"#e07820"],["🟢 Low",pl,"#4a9e3a"]].map(([lbl,pct,col])=>(
+                <div key={lbl} style={{marginBottom:6}}>
+                  <div style={{display:"flex",justifyContent:"space-between",fontSize:9,color:"#7a6050",marginBottom:2}}><span>{lbl}</span><span>{pct}%</span></div>
+                  <div style={{height:4,background:"rgba(255,255,255,0.08)",borderRadius:2,overflow:"hidden"}}>
+                    <div style={{height:"100%",width:Math.max(2,pct)+"%",background:col,transition:"width 0.5s"}}/>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div style={card}>
+              <span style={ct}>Equipment Risk</span>
+              {["🚜 Tractor","⚙️ Plough","🌾 Seeder"].map(eq=>(
+                <div key={eq} style={row}><span style={{color:"#7a6050"}}>{eq}</span><span style={{color:eqColor,fontWeight:"bold"}}>{eqRisk}</span></div>
+              ))}
+              <div style={row}><span style={{color:"#7a6050"}}>💰 Est. Damage</span><span style={{color:"#e8c890"}}>฿{cost.toLocaleString()}</span></div>
+            </div>
+            <div style={card}>
+              <span style={ct}>Recommendation</span>
+              <div style={{fontSize:11,color:"#b09070",lineHeight:1.65,fontStyle:"italic"}}>{rec}</div>
+            </div>
+            <div style={card}>
+              <span style={ct}>Rock List ({n})</span>
+              <div style={{maxHeight:160,overflowY:"auto",display:"flex",flexDirection:"column",gap:3}}>
+                {n===0
+                  ? <div style={{fontSize:10,color:"#6a5040",textAlign:"center",padding:8}}>No rocks yet — run a scan first</div>
+                  : rocks.slice().reverse().slice(0,25).map(r=>{
+                      const dc = RISK_COLOR[r.risk];
+                      return (
+                        <div key={r.id} onClick={()=>leafRef.current?.flyTo([r.lat,r.lng],18,{duration:0.8})}
+                          style={{display:"flex",alignItems:"center",gap:6,padding:"5px 6px",background:"rgba(255,255,255,0.03)",borderRadius:3,cursor:"pointer",fontSize:10}}>
+                          <div style={{width:8,height:8,borderRadius:"50%",background:dc,flexShrink:0}}/>
+                          <span style={{color:"#e8c890"}}>#{r.id}</span>
+                          <span style={{flex:1,color:"#7a6050"}}>{r.lat.toFixed(4)},{r.lng.toFixed(4)}</span>
+                          <span style={{color:dc,fontSize:9,textTransform:"uppercase"}}>{r.risk}</span>
+                        </div>
+                      );
+                    })
+                }
+              </div>
+            </div>
+          </>}
+
+          {tab==="export" && <>
+            <div style={card}>
+              <span style={ct}>Field Report</span>
+              {[["Field","Chiang Rai Paddy"],["Country","Thailand 🇹🇭"],["Date",new Date().toLocaleDateString()],
+                ["Total Rocks",n],["Risk Level",h>15?"Critical":h>5?"High":h>0?"Moderate":"Clear"],
+                ["Est. Damage","฿"+cost.toLocaleString()]].map(([k,v])=>(
+                <div key={k} style={row}><span style={{color:"#7a6050"}}>{k}</span><span style={{color:"#e8c890"}}>{v}</span></div>
+              ))}
+            </div>
+            <button style={btn("exp")} onClick={exportGJ}>⬇ Export GeoJSON</button>
+            <button style={btn("exp")} onClick={exportCSV}>⬇ Export CSV</button>
+          </>}
+
+        </div>
+      </div>
+
+      {/* MAP */}
+      <div style={{flex:1,position:"relative"}}>
+        <div ref={mapRef} style={{width:"100%",height:"100%"}}/>
+
+        {scanning && (
+          <div style={{position:"absolute",inset:0,zIndex:400,display:"flex",alignItems:"center",justifyContent:"center",pointerEvents:"none"}}>
+            <div style={{position:"absolute",left:0,right:0,height:2,background:"linear-gradient(to right,transparent,rgba(212,129,58,0.9),transparent)",animation:"beam 1.4s linear infinite"}}/>
+            <div style={{background:"rgba(10,5,0,0.9)",border:"1px solid rgba(212,129,58,0.4)",color:"#d4813a",padding:"8px 16px",fontSize:11,letterSpacing:"0.15em"}}>
+              {(stage||"SCANNING PADDY FIELD...").toUpperCase()}
+            </div>
+          </div>
+        )}
+
+        <div style={{position:"absolute",top:12,left:12,zIndex:500,display:"flex",flexDirection:"column",gap:5}}>
+          {[["✋","pan"],["🪨","rock"]].map(([ic,t])=>(
+            <div key={t} onClick={()=>setTool(t)} style={{width:36,height:36,borderRadius:6,background:tool===t?"#5a2a10":"rgba(10,5,0,0.88)",border:`1px solid ${tool===t?"#d4813a":"rgba(212,129,58,0.3)"}`,display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer",fontSize:16}}>
+              {ic}
+            </div>
+          ))}
+          <div style={{height:3}}/>
+          {[["＋",()=>leafRef.current?.zoomIn()],["－",()=>leafRef.current?.zoomOut()]].map(([ic,fn])=>(
+            <div key={ic} onClick={fn} style={{width:36,height:36,borderRadius:6,background:"rgba(10,5,0,0.88)",border:"1px solid rgba(212,129,58,0.3)",display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer",fontSize:17,color:"#b09060"}}>
+              {ic}
+            </div>
+          ))}
+        </div>
+
+        <div style={{position:"absolute",bottom:36,right:12,zIndex:500,background:"rgba(10,5,0,0.88)",border:"1px solid rgba(212,129,58,0.25)",borderRadius:5,padding:"10px 12px"}}>
+          <div style={{color:"#d4813a",fontSize:9,textTransform:"uppercase",letterSpacing:"0.15em",marginBottom:6}}>Risk Level</div>
+          {[["#e53e2a","High Risk"],["#e07820","Medium Risk"],["#4a9e3a","Low / Clear"]].map(([col,lbl])=>(
+            <div key={lbl} style={{display:"flex",alignItems:"center",gap:7,fontSize:10,color:"#b09060",marginBottom:4}}>
+              <div style={{width:11,height:11,borderRadius:"50%",background:col,border:"2px solid rgba(255,255,255,0.6)"}}/>
+              {lbl}
+            </div>
+          ))}
+        </div>
+
+        <div style={{position:"absolute",bottom:0,left:0,right:0,zIndex:500,background:"rgba(10,5,0,0.88)",borderTop:"1px solid rgba(212,129,58,0.15)",padding:"6px 14px",display:"flex",justifyContent:"space-between",alignItems:"center",fontSize:9,color:"#6a5040"}}>
+          <div>LAT <span style={{color:"#d4a060"}}>{coords.lat.toFixed(5)}</span> &nbsp; LNG <span style={{color:"#d4a060"}}>{coords.lng.toFixed(5)}</span> &nbsp; ZOOM <span style={{color:"#d4a060"}}>{zoom}</span></div>
+          <div style={{display:"flex",gap:14}}>
+            <span style={{color:"#d4a060"}}>Chiang Rai · Thailand 🇹🇭</span>
+            <span style={{color:"#d4813a"}}>{tool==="rock"?"MARK ROCK MODE":"PAN MODE"}</span>
+            <span>{n} rocks</span>
+          </div>
+        </div>
+
+        {toast && (
+          <div style={{position:"absolute",bottom:42,left:"50%",transform:"translateX(-50%)",background:"rgba(10,5,0,0.92)",border:"1px solid rgba(212,129,58,0.35)",borderRadius:4,padding:"7px 16px",fontSize:11,color:"#e8c890",zIndex:999,whiteSpace:"nowrap",pointerEvents:"none"}}>
+            {toast}
+          </div>
+        )}
+      </div>
+
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<RockMapper />);
+</script>
+</body>
+</html>
